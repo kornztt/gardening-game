@@ -1,0 +1,622 @@
+// render.js — 宣纸庭院的全部画面：纸纹、菜床、作物各阶段、工具栏、库存、订单、节气历。
+// 所有文字与图形都由 canvas 现画，不用任何图片素材；布局常量由 input.js 共用。
+
+import { GARDEN_COLS, GARDEN_ROWS, CROPS, CROP_ORDER, TOOLS, SHOP, WEATHER } from './config.js';
+import { termAt, seasonTerms, isInSeason, growthDaysFor, sellPriceFor } from './terms.js';
+import { isMature, growthStage, plotColRow } from './state.js';
+
+export const W = 1280;
+export const H = 720;
+
+export const LAYOUT = {
+  hud: { x: 0, y: 0, w: 1280, h: 56 },
+  garden: { x: 24, y: 72, tile: 102, gap: 6, tileH: 92 },
+  panel: { x: 900, y: 72, w: 356 },
+  tools: { y: 72, h: 56 },
+  seeds: { y: 136, h: 152 },
+  harvest: { y: 296, h: 84 },
+  orders: { y: 388, h: 100 },
+  calendar: { y: 496, h: 216 },
+  bottom: { x: 24, y: 572, w: 858, h: 140 },
+};
+
+const PAPER = '#f2e8cf';
+const INK = '#2b2620';
+const SEAL = '#b3402e';
+const PINE = '#4a6741';
+const SOIL_DRY = '#8a6a4a';
+const SOIL_WET = '#6a4a30';
+const GRASS = '#a8a06a';
+
+let paperPattern = null;
+function paperTexture(ctx) {
+  if (paperPattern) return paperPattern;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = PAPER;
+  g.fillRect(0, 0, 256, 256);
+  let s = 1234567;
+  const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = rnd() > 0.5 ? 'rgba(120,100,60,0.05)' : 'rgba(255,255,240,0.06)';
+    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  // 几道淡墨纤维
+  g.strokeStyle = 'rgba(90,80,60,0.05)';
+  for (let i = 0; i < 12; i++) {
+    g.beginPath();
+    const y = rnd() * 256;
+    g.moveTo(0, y);
+    g.bezierCurveTo(80, y + rnd() * 8 - 4, 170, y + rnd() * 8 - 4, 256, y);
+    g.stroke();
+  }
+  paperPattern = ctx.createPattern(c, 'repeat');
+  return paperPattern;
+}
+
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function text(ctx, s, x, y, font, color, align = 'left') {
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(s, x, y);
+}
+
+const SERIF = '"Noto Serif CJK SC", "Songti SC", Georgia, serif';
+const SANS = '"Noto Sans CJK SC", sans-serif';
+
+/** 菜床左上角。 */
+export function plotRect(index) {
+  const { col, row } = plotColRow(index);
+  const g = LAYOUT.garden;
+  return {
+    x: g.x + col * (g.tile + g.gap),
+    y: g.y + row * (g.tileH + g.gap),
+    w: g.tile, h: g.tileH,
+  };
+}
+
+/** 点中了什么：plot / tool / seed / shop / sell / order / endday / sellall / help。 */
+export function pickAt(x, y) {
+  const g = LAYOUT.garden;
+  if (x >= g.x && x < g.x + GARDEN_COLS * (g.tile + g.gap) - g.gap &&
+      y >= g.y && y < g.y + GARDEN_ROWS * (g.tileH + g.gap) - g.gap) {
+    const col = Math.floor((x - g.x) / (g.tile + g.gap));
+    const row = Math.floor((y - g.y) / (g.tileH + g.gap));
+    const rx = (x - g.x) % (g.tile + g.gap);
+    const ry = (y - g.y) % (g.tileH + g.gap);
+    if (rx < g.tile && ry < g.tileH) return { kind: 'plot', index: row * GARDEN_COLS + col };
+  }
+  const p = LAYOUT.panel;
+  // 工具栏：5 个格
+  if (y >= LAYOUT.tools.y && y < LAYOUT.tools.y + LAYOUT.tools.h && x >= p.x && x < p.x + p.w) {
+    const i = Math.floor((x - p.x) / (p.w / 5));
+    if (i >= 0 && i < 5) return { kind: 'tool', tool: TOOLS[i].id };
+  }
+  // 种子格：3 列 × 3 行
+  const s = LAYOUT.seeds;
+  if (y >= s.y && y < s.y + s.h && x >= p.x && x < p.x + p.w) {
+    const cw = p.w / 3, ch = s.h / 3;
+    const col = Math.floor((x - p.x) / cw);
+    const row = Math.floor((y - s.y) / ch);
+    const i = row * 3 + col;
+    if (i >= 0 && i < CROP_ORDER.length) return { kind: 'seed', crop: CROP_ORDER[i] };
+  }
+  // 买蜂箱 / 稻草人 / 水管：收获区下方三个小按钮
+  const hv = LAYOUT.harvest;
+  if (y >= hv.y + hv.h - 26 && y < hv.y + hv.h && x >= p.x && x < p.x + p.w) {
+    const i = Math.floor((x - p.x) / (p.w / 3));
+    if (i === 0) return { kind: 'shop', item: 'beehive' };
+    if (i === 1) return { kind: 'shop', item: 'scarecrow' };
+    if (i === 2) return { kind: 'shop', item: 'hose' };
+  }
+  // 订单：点已满足的订单交单
+  const o = LAYOUT.orders;
+  if (y >= o.y + 22 && y < o.y + o.h && x >= p.x && x < p.x + p.w) {
+    const i = Math.floor((y - (o.y + 22)) / 36);
+    if (i >= 0 && i < 2) return { kind: 'order', slot: i };
+  }
+  // 底部按钮
+  const b = LAYOUT.bottom;
+  if (y >= b.y + 96 && y < b.y + 132) {
+    if (x >= b.x + 560 && x < b.x + 700) return { kind: 'endday' };
+    if (x >= b.x + 710 && x < b.x + 858) return { kind: 'sellall' };
+  }
+  if (y >= b.y + 96 && y < b.y + 132 && x >= b.x && x < b.x + 90) return { kind: 'help' };
+  return { kind: 'none' };
+}
+
+// ---- 作物画法：按形状与阶段参数化手绘，每种作物一眼能认 ----
+
+function drawLeaf(ctx, x, y, len, angle, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(0, -len / 2, len * 0.28, len / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPlant(ctx, cropId, stage, cx, baseY, size, t) {
+  const crop = CROPS[cropId];
+  const s = size / 100; // 归一化
+  if (stage === 0) {
+    // 种子：两三粒点
+    ctx.fillStyle = '#5a4028';
+    ctx.beginPath(); ctx.arc(cx - 6 * s, baseY - 4, 3 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 5 * s, baseY - 6, 3 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, baseY - 2, 2.5 * s, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+  const h = [0, 14, 26, 38, 48][stage] * s;
+  const sway = stage >= 4 ? Math.sin(t / 500 + cx) * 1.5 : 0;
+  const topY = baseY - h;
+  // 茎
+  ctx.strokeStyle = PINE;
+  ctx.lineWidth = 2.5 * s;
+  ctx.beginPath();
+  ctx.moveTo(cx, baseY);
+  ctx.quadraticCurveTo(cx + sway, baseY - h / 2, cx + sway, topY);
+  ctx.stroke();
+  // 叶子随阶段增多
+  const leaves = [0, 2, 4, 5, 6][stage];
+  for (let i = 0; i < leaves; i++) {
+    const a = -Math.PI / 2 + (i - (leaves - 1) / 2) * 0.55;
+    const ly = baseY - (h * (0.35 + 0.55 * (i % 3) / 2));
+    drawLeaf(ctx, cx + sway * 0.5, ly, 16 * s, a + Math.PI / 2 + (i % 2 ? 0.5 : -0.5), crop.leaf);
+  }
+  if (stage < 4) return;
+  // 成熟：按形状结果
+  const fx = cx + sway, fy = topY + 4;
+  ctx.fillStyle = crop.fruit;
+  if (crop.shape === 'leafy') {
+    for (let i = 0; i < 5; i++) {
+      drawLeaf(ctx, fx, fy + 8, 20 * s, (i - 2) * 0.6, crop.fruit);
+    }
+  } else if (crop.shape === 'root') {
+    ctx.beginPath(); ctx.ellipse(fx, baseY - 6, 9 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(fx, baseY - 6, 4 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (crop.shape === 'vine') {
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.ellipse(fx - 12 * s + i * 12 * s, fy + 10 + (i % 2) * 8, 5 * s, 11 * s, (i - 1) * 0.3, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (crop.shape === 'tall') {
+    ctx.beginPath(); ctx.ellipse(fx, fy - 2, 7 * s, 14 * s, 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f4e2a0';
+    ctx.beginPath(); ctx.ellipse(fx, fy - 2, 3.5 * s, 9 * s, 0.15, 0, Math.PI * 2); ctx.fill();
+  } else if (crop.shape === 'flower') {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath(); ctx.ellipse(fx + Math.cos(a) * 9 * s, fy + Math.sin(a) * 9 * s, 6 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#a35a10';
+    ctx.beginPath(); ctx.arc(fx, fy, 5 * s, 0, Math.PI * 2); ctx.fill();
+  } else { // fruit
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.arc(fx - 13 * s + i * 13 * s, fy + 12 + (i % 2) * 6, 8 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // 成熟探头：小光点
+  ctx.fillStyle = 'rgba(255,250,220,0.9)';
+  ctx.beginPath(); ctx.arc(fx + 14 * s, fy - 6, 2.5 * s, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawCrow(ctx, x, y, s) {
+  ctx.fillStyle = '#1e1a16';
+  ctx.beginPath(); ctx.ellipse(x, y, 16 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 12 * s, y - 8 * s, 6 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x + 17 * s, y - 9 * s); ctx.lineTo(x + 26 * s, y - 6 * s); ctx.lineTo(x + 17 * s, y - 5 * s); ctx.fill();
+  ctx.strokeStyle = '#1e1a16'; ctx.lineWidth = 2 * s;
+  ctx.beginPath(); ctx.moveTo(x - 4 * s, y + 8 * s); ctx.lineTo(x - 6 * s, y + 16 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 4 * s, y + 8 * s); ctx.lineTo(x + 6 * s, y + 16 * s); ctx.stroke();
+}
+
+function drawScarecrow(ctx, x, y, s) {
+  ctx.strokeStyle = '#6a4a28'; ctx.lineWidth = 3 * s;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 46 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x - 18 * s, y - 32 * s); ctx.lineTo(x + 18 * s, y - 32 * s); ctx.stroke();
+  // 草帽
+  ctx.fillStyle = '#c8a85a';
+  ctx.beginPath(); ctx.ellipse(x, y - 44 * s, 16 * s, 5 * s, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y - 46 * s, 7 * s, Math.PI, 0); ctx.fill();
+  // 身子：旧衣
+  ctx.fillStyle = '#7a5a8a';
+  ctx.fillRect(x - 10 * s, y - 34 * s, 20 * s, 26 * s);
+}
+
+function drawBeehive(ctx, x, y, s) {
+  ctx.fillStyle = '#d8a83a';
+  for (let i = 0; i < 3; i++) {
+    const w = (34 - i * 6) * s;
+    rr(ctx, x - w / 2, y - 34 * s + i * 12 * s, w, 12 * s, 5 * s);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#5a4028';
+  ctx.fillRect(x - 3 * s, y - 12 * s, 6 * s, 6 * s);
+}
+
+function drawBee(ctx, x, y, t) {
+  const wob = Math.sin(t / 90 + x) * 3;
+  ctx.fillStyle = '#e8b820';
+  ctx.beginPath(); ctx.ellipse(x, y + wob, 6, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#2b2620'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x - 2, y + wob - 3); ctx.lineTo(x - 2, y + wob + 3); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath(); ctx.ellipse(x - 2, y + wob - 5, 4, 2.5, -0.5, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawWateringCan(ctx, x, y, s, tilt) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt || 0);
+  // 壶身
+  ctx.fillStyle = '#4a6741';
+  rr(ctx, -14 * s, -10 * s, 28 * s, 20 * s, 6 * s);
+  ctx.fill();
+  // 壶嘴
+  ctx.strokeStyle = '#4a6741'; ctx.lineWidth = 5 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(12 * s, -4 * s); ctx.lineTo(26 * s, -16 * s); ctx.stroke();
+  // 喷头
+  ctx.fillStyle = '#3a5233';
+  ctx.beginPath(); ctx.arc(28 * s, -17 * s, 5 * s, 0, Math.PI * 2); ctx.fill();
+  // 把手
+  ctx.strokeStyle = '#3a5233'; ctx.lineWidth = 3 * s;
+  ctx.beginPath(); ctx.arc(-14 * s, 0, 8 * s, Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+  ctx.restore();
+}
+
+// ---- 主画面 ----
+
+/** 画完整一帧。ui: { hover, mouse, watering (0..1 水花), help, time }。 */
+export function drawGame(ctx, state, ui) {
+  const t = ui.time || 0;
+  ctx.fillStyle = paperTexture(ctx);
+  ctx.fillRect(0, 0, W, H);
+
+  drawHud(ctx, state);
+  drawGarden(ctx, state, ui, t);
+  drawTools(ctx, state);
+  drawSeeds(ctx, state);
+  drawHarvest(ctx, state);
+  drawOrders(ctx, state);
+  drawCalendar(ctx, state);
+  drawBottom(ctx, state);
+  if (ui.help) drawHelp(ctx);
+  if (state.won) drawWinBanner(ctx, state);
+  if (ui.mouse && state.tool === 'water') {
+    drawWateringCan(ctx, ui.mouse.x + 14, ui.mouse.y - 6, 1.1, -0.15);
+    if (ui.watering > 0) {
+      ctx.fillStyle = 'rgba(90,140,200,0.85)';
+      for (let i = 0; i < 6; i++) {
+        const dx = 34 + i * 4;
+        const dy = 4 + ((t / 18 + i * 13) % 26);
+        ctx.beginPath(); ctx.arc(ui.mouse.x + dx, ui.mouse.y + dy, 2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+}
+
+function drawHud(ctx, state) {
+  const term = termAt(state.termIndex);
+  ctx.fillStyle = 'rgba(43,38,32,0.06)';
+  ctx.fillRect(0, 0, W, 56);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, 56); ctx.lineTo(W, 56); ctx.stroke();
+  text(ctx, '节气庭院', 24, 30, `bold 26px ${SERIF}`, INK);
+  text(ctx, 'Solar Term Garden · 二十四节气种菜', 150, 31, `13px ${SANS}`, 'rgba(43,38,32,0.65)');
+  // 节气 + 天数
+  text(ctx, `${term.name} · 第 ${state.dayInTerm} / ${3} 天`, 560, 22, `bold 17px ${SERIF}`, INK);
+  text(ctx, `全年 第 ${state.termIndex + 1} / 24 节气 · 第 ${state.dayTotal} 天`, 560, 42, `12px ${SANS}`, 'rgba(43,38,32,0.65)');
+  // 天气
+  const wToday = WEATHER[state.weatherToday];
+  const wTom = WEATHER[state.weatherTomorrow];
+  text(ctx, `今日 ${wToday.name} · 明日 ${wTom.name}`, 790, 22, `15px ${SANS}`, INK);
+  text(ctx, wToday.tip, 790, 42, `12px ${SANS}`, 'rgba(43,38,32,0.65)');
+  // 钱
+  text(ctx, `${state.coins} 文`, 1010, 30, `bold 20px ${SERIF}`, SEAL, 'right');
+  text(ctx, '铜钱', 1022, 30, `12px ${SANS}`, 'rgba(43,38,32,0.65)');
+  // 朱红印章：随季节变字
+  ctx.save();
+  ctx.translate(1200, 28);
+  ctx.rotate(-0.06);
+  ctx.fillStyle = SEAL;
+  rr(ctx, -22, -22, 44, 44, 6);
+  ctx.fill();
+  ctx.fillStyle = '#f2e8cf';
+  ctx.font = `bold 26px ${SERIF}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(term.season, 0, 1);
+  ctx.restore();
+}
+
+function drawGarden(ctx, state, ui, t) {
+  const g = LAYOUT.garden;
+  // 园子外框
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  rr(ctx, g.x - 8, g.y - 8, GARDEN_COLS * (g.tile + g.gap) + 8, GARDEN_ROWS * (g.tileH + g.gap) + 8, 10);
+  ctx.stroke();
+  for (let i = 0; i < state.plots.length; i++) {
+    const p = state.plots[i];
+    const r = plotRect(i);
+    // 床土
+    ctx.fillStyle = !p.tilled ? GRASS : (p.moisture > 0 ? SOIL_WET : SOIL_DRY);
+    rr(ctx, r.x, r.y, r.w, r.h, 8);
+    ctx.fill();
+    if (p.tilled) {
+      // 犁沟
+      ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+      ctx.lineWidth = 1;
+      for (let k = 1; k < 4; k++) {
+        ctx.beginPath(); ctx.moveTo(r.x + 8, r.y + (r.h / 4) * k); ctx.lineTo(r.x + r.w - 8, r.y + (r.h / 4) * k); ctx.stroke();
+      }
+      if (p.moisture > 0) {
+        ctx.fillStyle = 'rgba(90,140,200,0.25)';
+        rr(ctx, r.x + 4, r.y + r.h - 14, r.w - 8, 8, 4);
+        ctx.fill();
+      }
+    }
+    const cx = r.x + r.w / 2;
+    const baseY = r.y + r.h - 12;
+    if (p.structure === 'scarecrow') drawScarecrow(ctx, cx, baseY + 6, 1);
+    else if (p.structure === 'beehive') drawBeehive(ctx, cx, baseY + 6, 1);
+    else if (p.crop) {
+      drawPlant(ctx, p.crop, growthStage(state, p), cx, baseY, 92, t);
+      if (isMature(state, p)) {
+        text(ctx, p.crop === 'marigold' ? '开花' : '可收', cx, r.y + 13, `bold 11px ${SANS}`, '#f2e8cf', 'center');
+      }
+    }
+    // 蚜虫：黑点簇，标签放格子底部，不跟“可收”抢位置
+    if (p.aphids) {
+      ctx.fillStyle = '#1e1a16';
+      for (let k = 0; k < 5; k++) {
+        ctx.beginPath(); ctx.arc(cx - 14 + k * 7, baseY - 34 - (k % 2) * 8, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+      text(ctx, '蚜虫！点它', cx, r.y + r.h - 8, `bold 11px ${SANS}`, SEAL, 'center');
+    }
+    // 乌鸦
+    const crow = state.crows.find((c) => c.plot === i);
+    if (crow) drawCrow(ctx, cx, baseY - 30, 1);
+    // 悬停
+    if (ui.hover && ui.hover.kind === 'plot' && ui.hover.index === i) {
+      ctx.strokeStyle = SEAL;
+      ctx.lineWidth = 2.5;
+      rr(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 8);
+      ctx.stroke();
+    }
+  }
+  // 蜜蜂：在蜂箱附近飞
+  const hiveIdx = state.plots.findIndex((p) => p.structure === 'beehive');
+  if (hiveIdx >= 0) {
+    const r = plotRect(hiveIdx);
+    for (let k = 0; k < 3; k++) {
+      const bx = r.x + r.w / 2 + Math.sin(t / 600 + k * 2.1) * 60;
+      const by = r.y + 20 + Math.cos(t / 450 + k * 1.7) * 26;
+      drawBee(ctx, bx, by, t + k * 200);
+    }
+  }
+}
+
+function drawTools(ctx, state) {
+  const p = LAYOUT.panel;
+  const y = LAYOUT.tools.y, h = LAYOUT.tools.h, w = p.w / 5;
+  text(ctx, '工具 · 手持', p.x, y - 8, `bold 13px ${SANS}`, INK);
+  const held = TOOLS.find((t) => t.id === state.tool);
+  text(ctx, `手持：${held.name}`, p.x + p.w, y - 8, `bold 13px ${SANS}`, SEAL, 'right');
+  for (let i = 0; i < TOOLS.length; i++) {
+    const x = p.x + i * w;
+    const sel = state.tool === TOOLS[i].id;
+    ctx.fillStyle = sel ? SEAL : 'rgba(43,38,32,0.08)';
+    rr(ctx, x + 2, y, w - 4, h - 6, 8);
+    ctx.fill();
+    const cx = x + w / 2, cy = y + 16;
+    const fg = sel ? '#f2e8cf' : INK;
+    if (TOOLS[i].id === 'water') drawWateringCan(ctx, cx, cy, 0.85, -0.1);
+    else if (TOOLS[i].id === 'hoe') {
+      ctx.strokeStyle = fg; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 10, cy + 8); ctx.lineTo(cx + 8, cy - 8); ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.moveTo(cx + 8, cy - 10); ctx.lineTo(cx + 16, cy - 2); ctx.lineTo(cx + 6, cy - 2); ctx.fill();
+    } else if (TOOLS[i].id === 'seed') {
+      ctx.fillStyle = fg;
+      for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(cx - 8 + k * 8, cy + (k % 2) * 4 - 2, 3, 0, Math.PI * 2); ctx.fill(); }
+    } else if (TOOLS[i].id === 'harvest') {
+      ctx.strokeStyle = fg; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy); ctx.stroke();
+    } else {
+      ctx.strokeStyle = fg; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 6, cy + 8); ctx.lineTo(cx + 4, cy - 6); ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.ellipse(cx + 7, cy - 9, 6, 4, 0.6, 0, Math.PI * 2); ctx.fill();
+    }
+    text(ctx, TOOLS[i].name, x + w / 2, y + h - 18, `11px ${SANS}`, sel ? '#f2e8cf' : 'rgba(43,38,32,0.7)', 'center');
+    text(ctx, `(${TOOLS[i].key})`, x + w / 2, y + h - 30, `10px ${SANS}`, sel ? 'rgba(242,232,207,0.8)' : 'rgba(43,38,32,0.45)', 'center');
+  }
+}
+
+function drawSeeds(ctx, state) {
+  const p = LAYOUT.panel;
+  const s = LAYOUT.seeds;
+  text(ctx, '种子 · 点一下选中，再点买一包', p.x, s.y - 8, `bold 13px ${SANS}`, INK);
+  const cw = p.w / 3, ch = s.h / 3;
+  for (let i = 0; i < CROP_ORDER.length; i++) {
+    const id = CROP_ORDER[i];
+    const crop = CROPS[id];
+    const col = i % 3, row = Math.floor(i / 3);
+    const x = p.x + col * cw, y = s.y + row * ch;
+    const sel = state.selectedSeed === id && state.tool === 'seed';
+    const inSeason = isInSeason(id, state.termIndex);
+    ctx.fillStyle = sel ? 'rgba(179,64,46,0.14)' : 'rgba(43,38,32,0.05)';
+    rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7);
+    ctx.fill();
+    if (sel) { ctx.strokeStyle = SEAL; ctx.lineWidth = 2; rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7); ctx.stroke(); }
+    drawPlant(ctx, id, 4, x + 22, y + ch - 8, 46, 0);
+    text(ctx, crop.name + (inSeason ? ' ★' : ''), x + 40, y + 16, `bold 13px ${SANS}`, inSeason ? SEAL : INK);
+    text(ctx, `${crop.seed} 文 · 有 ${state.seeds[id] || 0} 包`, x + 40, y + 32, `11px ${SANS}`, 'rgba(43,38,32,0.7)');
+    text(ctx, inSeason ? '宜种 · 快 1 天' : (crop.sell > 0 ? `${crop.days} 天熟 · ${crop.sell} 文` : '伴种驱蚜 · 不卖'), x + 40, y + 45, `10px ${SANS}`, 'rgba(43,38,32,0.55)');
+  }
+}
+
+function drawHarvest(ctx, state) {
+  const p = LAYOUT.panel;
+  const hv = LAYOUT.harvest;
+  text(ctx, '收获筐', p.x, hv.y - 8, `bold 13px ${SANS}`, INK);
+  const items = Object.keys(state.harvest).filter((id) => (state.harvest[id] || 0) > 0);
+  if (items.length === 0) {
+    text(ctx, '筐是空的 — 收了菜会出现在这里，点一下卖掉。', p.x, hv.y + 18, `12px ${SANS}`, 'rgba(43,38,32,0.6)');
+  } else {
+    let x = p.x;
+    let shown = 0;
+    ctx.font = `13px ${SANS}`;
+    for (const id of items) {
+      const label = `${CROPS[id].name} ×${state.harvest[id]}（${sellPriceFor(id, state.termIndex)} 文/斤）`;
+      const w = ctx.measureText(label).width;
+      if (x + w > p.x + p.w && shown > 0) {
+        text(ctx, `等 ${items.length - shown} 种`, x, hv.y + 18, `12px ${SANS}`, 'rgba(43,38,32,0.6)');
+        break;
+      }
+      text(ctx, label, x, hv.y + 18, `13px ${SANS}`, INK);
+      x += w + 18;
+      shown += 1;
+    }
+    text(ctx, '点「出售全部」卖掉整筐。', p.x, hv.y + 38, `12px ${SANS}`, 'rgba(43,38,32,0.6)');
+  }
+  // 商店三个小按钮
+  const btns = [['beehive', '蜂箱 40 文'], ['scarecrow', '稻草人 30 文'], ['hose', state.hasHose ? '水管已买' : '水管 50 文']];
+  for (let i = 0; i < 3; i++) {
+    const x = p.x + i * (p.w / 3);
+    ctx.fillStyle = 'rgba(74,103,65,0.14)';
+    rr(ctx, x + 2, hv.y + hv.h - 26, p.w / 3 - 4, 22, 6);
+    ctx.fill();
+    text(ctx, btns[i][1], x + p.w / 6, hv.y + hv.h - 15, `12px ${SANS}`, PINE, 'center');
+  }
+}
+
+function drawOrders(ctx, state) {
+  const p = LAYOUT.panel;
+  const o = LAYOUT.orders;
+  text(ctx, `节气订单 · 已交 ${state.ordersDone} 单（修缮要 ${5} 单）`, p.x, o.y - 8, `bold 13px ${SANS}`, INK);
+  if (state.orders.length === 0) {
+    text(ctx, '暂无订单，明天节气到了会有新的。', p.x, o.y + 22, `12px ${SANS}`, 'rgba(43,38,32,0.6)');
+  }
+  state.orders.slice(0, 2).forEach((order, i) => {
+    const y = o.y + 22 + i * 36;
+    const have = state.harvest[order.cropId] || 0;
+    const ready = have >= order.count;
+    ctx.fillStyle = ready ? 'rgba(179,64,46,0.12)' : 'rgba(43,38,32,0.05)';
+    rr(ctx, p.x, y, p.w, 30, 7);
+    ctx.fill();
+    text(ctx, `${order.termName}前交 ${order.count} 斤${CROPS[order.cropId].name}`, p.x + 10, y + 15, `13px ${SANS}`, INK);
+    text(ctx, ready ? `可交单 ▶ 奖 ${order.reward} 文` : `已有 ${have}/${order.count} 斤 · 奖 ${order.reward} 文`, p.x + p.w - 10, y + 15, `12px ${SANS}`, ready ? SEAL : 'rgba(43,38,32,0.65)', 'right');
+  });
+}
+
+function drawCalendar(ctx, state) {
+  const p = LAYOUT.panel;
+  const c = LAYOUT.calendar;
+  const { season, list, currentPos } = seasonTerms(state.termIndex);
+  text(ctx, `${season}季 · 节气历`, p.x, c.y - 8, `bold 13px ${SANS}`, INK);
+  text(ctx, `第 ${state.termIndex + 1}/24 个节气`, p.x + p.w, c.y - 8, `12px ${SANS}`, 'rgba(43,38,32,0.6)', 'right');
+  const rowH = 30;
+  list.forEach((t, i) => {
+    const y = c.y + 8 + i * rowH;
+    const isCurrent = i === currentPos;
+    const isPast = i < currentPos;
+    if (isCurrent) {
+      ctx.fillStyle = SEAL;
+      rr(ctx, p.x, y, p.w, 26, 6);
+      ctx.fill();
+    }
+    // 竖排节气名是签名式细节：名字横写，左侧朱红竖线标当前
+    ctx.fillStyle = isCurrent ? SEAL : 'rgba(179,64,46,0.25)';
+    ctx.fillRect(p.x + 2, y + 3, 3, 20);
+    text(ctx, t.name, p.x + 16, y + 13, `bold ${isCurrent ? 16 : 14}px ${SERIF}`, isCurrent ? '#f2e8cf' : isPast ? 'rgba(43,38,32,0.45)' : INK);
+    const dots = isCurrent ? '●'.repeat(state.dayInTerm) + '○'.repeat(3 - state.dayInTerm) : (isPast ? '✓ 三天已过' : '三天');
+    text(ctx, dots, p.x + 110, y + 13, `12px ${SANS}`, isCurrent ? '#f2e8cf' : 'rgba(43,38,32,0.6)');
+    const inSeasonCrops = CROP_ORDER.filter((id) => CROPS[id].terms.includes(t.name) && CROPS[id].sell > 0);
+    text(ctx, inSeasonCrops.slice(0, 2).map((id) => CROPS[id].name).join('·') || '—', p.x + p.w - 2, y + 13, `11px ${SANS}`, isCurrent ? 'rgba(242,232,207,0.9)' : 'rgba(43,38,32,0.55)', 'right');
+  });
+  text(ctx, '宜种的菜写在节气右边，照着种不吃亏。', p.x, c.y + 8 + 6 * rowH + 8, `12px ${SANS}`, 'rgba(43,38,32,0.6)');
+}
+
+function drawBottom(ctx, state) {
+  const b = LAYOUT.bottom;
+  ctx.fillStyle = 'rgba(43,38,32,0.06)';
+  rr(ctx, b.x, b.y, b.w, b.h, 10);
+  ctx.fill();
+  text(ctx, '今日', b.x + 14, b.y + 20, `bold 13px ${SANS}`, SEAL);
+  text(ctx, state.message, b.x + 54, b.y + 20, `14px ${SANS}`, INK);
+  // 日志
+  state.log.slice(1, 4).forEach((line, i) => {
+    text(ctx, line, b.x + 54, b.y + 44 + i * 20, `12px ${SANS}`, 'rgba(43,38,32,0.55)');
+  });
+  // 按钮
+  const by = b.y + 96;
+  ctx.fillStyle = 'rgba(43,38,32,0.08)';
+  rr(ctx, b.x, by, 90, 36, 8); ctx.fill();
+  text(ctx, '？ 玩法', b.x + 45, by + 18, `13px ${SANS}`, INK, 'center');
+  ctx.fillStyle = PINE;
+  rr(ctx, b.x + 710, by, 148, 36, 8); ctx.fill();
+  text(ctx, '出售全部', b.x + 784, by + 18, `bold 14px ${SANS}`, '#f2e8cf', 'center');
+  ctx.fillStyle = SEAL;
+  rr(ctx, b.x + 560, by, 140, 36, 8); ctx.fill();
+  text(ctx, '结束今天 ▶', b.x + 630, by + 18, `bold 14px ${SANS}`, '#f2e8cf', 'center');
+  // 目标
+  const goalText = `修缮庭院：订单 ${state.ordersDone}/5 · 铜钱 ${state.coins}/300 文`;
+  text(ctx, goalText, b.x + 110, by + 18, `13px ${SANS}`, state.won ? SEAL : INK);
+}
+
+function drawHelp(ctx) {
+  ctx.fillStyle = 'rgba(43,38,32,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = PAPER;
+  rr(ctx, 340, 110, 600, 480, 12);
+  ctx.fill();
+  ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  rr(ctx, 340, 110, 600, 480, 12); ctx.stroke();
+  text(ctx, '怎么玩', 640, 150, `bold 24px ${SERIF}`, INK, 'center');
+  const lines = [
+    '1. 锄头翻土，点种子选一种菜，再点地播种。',
+    '2. 浇水壶浇水：有水汽的菜过夜才长；雨天不用浇。',
+    '3. 菜熟了点「收获」收进筐，筐里的菜可以卖钱。',
+    '4. 节气历右边写着每节气宜种的菜：宜种长得快、卖得贵。',
+    '5. 万寿菊开花驱蚜虫；蜂箱让邻近的菜多收一斤；',
+    '   稻草人赶乌鸦；瓢虫会自己来吃蚜虫。',
+    '6. 点订单交单赚钱；交够 5 单、攒够 300 文，',
+    '   就修缮好这座庭院。',
+    '',
+    '键盘：1 锄头  2 播种  3 水壶  4 收获  5 铲子  空格结束今天',
+    '点任意处关闭这张说明。',
+  ];
+  lines.forEach((line, i) => text(ctx, line, 380, 190 + i * 28, `15px ${SANS}`, INK));
+}
+
+function drawWinBanner(ctx, state) {
+  ctx.fillStyle = 'rgba(43,38,32,0.45)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = PAPER;
+  rr(ctx, 390, 230, 500, 220, 12);
+  ctx.fill();
+  ctx.strokeStyle = SEAL; ctx.lineWidth = 3;
+  rr(ctx, 390, 230, 500, 220, 12); ctx.stroke();
+  text(ctx, '庭院修缮完成', 640, 290, `bold 30px ${SERIF}`, SEAL, 'center');
+  text(ctx, `交了 ${state.ordersDone} 单，攒了 ${state.coins} 文`, 640, 335, `16px ${SANS}`, INK, 'center');
+  text(ctx, `种了 ${state.stats.planted} 株，收了 ${state.stats.harvested} 斤菜`, 640, 365, `15px ${SANS}`, 'rgba(43,38,32,0.7)', 'center');
+  text(ctx, '点任意处继续种着玩', 640, 410, `13px ${SANS}`, 'rgba(43,38,32,0.6)', 'center');
+}
