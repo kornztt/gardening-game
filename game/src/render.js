@@ -2,7 +2,7 @@
 // 所有文字与图形都由 canvas 现画，不用任何图片素材；布局常量由 input.js 共用。
 
 import { GARDEN_COLS, GARDEN_ROWS, CROPS, CROP_ORDER, TOOLS, SHOP, WEATHER } from './config.js';
-import { termAt, seasonTerms, isInSeason, growthDaysFor, sellPriceFor } from './terms.js';
+import { termAt, seasonTerms, isInSeason, growthDaysFor, sellPriceFor, signatureCropFor, isSignatureCrop } from './terms.js';
 import { isMature, growthStage, plotColRow } from './state.js';
 
 export const W = 1280;
@@ -27,6 +27,73 @@ const PINE = '#4a6741';
 const SOIL_DRY = '#8a6a4a';
 const SOIL_WET = '#6a4a30';
 const GRASS = '#a8a06a';
+
+// ---- 节气天幕：每季一套纸色、飘物与框色，四张截图一眼分得清季节 ----
+// 春飘花瓣、夏飞萤火、秋落红叶、冬飘雪。位置由节气序号定死，
+// 同一节气每次画出来一模一样（截图可复现），只随时间轻轻晃动。
+const SEASON_SKY = {
+  '春': { wash: 'rgba(122,170,90,0.09)', frame: '#7a9a5a', kind: 'petal', colors: ['#e8a0b0', '#f2b8c6', '#e89a90'] },
+  '夏': { wash: 'rgba(232,180,60,0.10)', frame: '#c89a30', kind: 'firefly', colors: ['#f0c040', '#ffd860', '#e8a020'] },
+  '秋': { wash: 'rgba(200,90,40,0.09)', frame: '#b3402e', kind: 'maple', colors: ['#c8442e', '#d88a2e', '#a83a20'] },
+  '冬': { wash: 'rgba(90,140,200,0.10)', frame: '#5a7a9a', kind: 'snow', colors: ['#ffffff', '#e8f0f8', '#d8e8f0'] },
+};
+
+/** 节气序号定的小随机数（mulberry32 式），截图里飘物位置固定。 */
+function skyRng(seed) {
+  let a = (seed * 2654435761) >>> 0;
+  return function rng() {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 画本季的飘物：16 个，盖在整幅画面上、面板之上，淡淡的，不挡字。 */
+function drawSeasonParticles(ctx, state, t) {
+  const sky = SEASON_SKY[termAt(state.termIndex).season];
+  const rng = skyRng(state.termIndex * 31 + 7);
+  ctx.save();
+  for (let i = 0; i < 16; i++) {
+    const x = 30 + rng() * 1220;
+    const y = 70 + rng() * 620;
+    const size = 3 + rng() * 3.5;
+    const color = sky.colors[i % 3];
+    const swayX = Math.sin(t / 900 + i * 1.7) * 4;
+    const swayY = Math.cos(t / 1200 + i * 2.3) * 3;
+    const px = x + swayX, py = y + swayY;
+    ctx.fillStyle = color;
+    if (sky.kind === 'petal') {
+      ctx.globalAlpha = 0.75;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(0.6 + i * 0.35);
+      ctx.beginPath(); ctx.ellipse(0, 0, size, size * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (sky.kind === 'firefly') {
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath(); ctx.arc(px, py, size * 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(px, py, size * 0.55, 0, Math.PI * 2); ctx.fill();
+    } else if (sky.kind === 'maple') {
+      ctx.globalAlpha = 0.8;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(0.5 + i * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(0, -size); ctx.lineTo(size * 0.8, 0); ctx.lineTo(0, size); ctx.lineTo(-size * 0.8, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else { // snow
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(px, py, size * 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.arc(px, py, size * 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
 
 let paperPattern = null;
 function paperTexture(ctx) {
@@ -286,8 +353,15 @@ export function drawGame(ctx, state, ui) {
   const t = ui.time || 0;
   ctx.fillStyle = paperTexture(ctx);
   ctx.fillRect(0, 0, W, H);
+  // 节气天幕：整页先染一层当季的纸色
+  const sky = SEASON_SKY[termAt(state.termIndex).season];
+  ctx.fillStyle = sky.wash;
+  ctx.fillRect(0, 0, W, H);
 
   drawHud(ctx, state);
+  // 节气色带：HUD 下一条 5px 当季颜色，季节一眼可见
+  ctx.fillStyle = sky.frame;
+  ctx.fillRect(0, 56, W, 5);
   drawGarden(ctx, state, ui, t);
   drawTools(ctx, state);
   drawSeeds(ctx, state);
@@ -295,6 +369,8 @@ export function drawGame(ctx, state, ui) {
   drawOrders(ctx, state);
   drawCalendar(ctx, state);
   drawBottom(ctx, state);
+  // 飘物盖在画面上、弹窗之下
+  drawSeasonParticles(ctx, state, t);
   if (ui.help) drawHelp(ctx);
   if (state.won) drawWinBanner(ctx, state);
   if (ui.mouse && state.tool === 'water') {
@@ -346,9 +422,10 @@ function drawHud(ctx, state) {
 
 function drawGarden(ctx, state, ui, t) {
   const g = LAYOUT.garden;
-  // 园子外框
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2;
+  const sky = SEASON_SKY[termAt(state.termIndex).season];
+  // 园子外框：当季颜色描边
+  ctx.strokeStyle = sky.frame;
+  ctx.lineWidth = 3;
   rr(ctx, g.x - 8, g.y - 8, GARDEN_COLS * (g.tile + g.gap) + 8, GARDEN_ROWS * (g.tileH + g.gap) + 8, 10);
   ctx.stroke();
   for (let i = 0; i < state.plots.length; i++) {
@@ -376,8 +453,24 @@ function drawGarden(ctx, state, ui, t) {
     if (p.structure === 'scarecrow') drawScarecrow(ctx, cx, baseY + 6, 1);
     else if (p.structure === 'beehive') drawBeehive(ctx, cx, baseY + 6, 1);
     else if (p.crop) {
-      drawPlant(ctx, p.crop, growthStage(state, p), cx, baseY, 92, t);
-      if (isMature(state, p)) {
+      const sig = isSignatureCrop(p.crop, state.termIndex);
+      const mature = isMature(state, p);
+      // 节气之菜：金圈 + 长得更大 + 金色星光，整屏一眼认得出
+      if (sig) {
+        ctx.strokeStyle = '#d8a83a';
+        ctx.lineWidth = 3;
+        rr(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 7);
+        ctx.stroke();
+      }
+      drawPlant(ctx, p.crop, growthStage(state, p), cx, baseY, mature ? 108 : 92, t);
+      if (sig && mature) {
+        ctx.fillStyle = '#f0c040';
+        const sp = [[-16, -46], [14, -52], [2, -30]];
+        for (const [dx, dy] of sp) {
+          ctx.beginPath(); ctx.arc(cx + dx, baseY + dy, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      if (mature) {
         text(ctx, p.crop === 'marigold' ? '开花' : '可收', cx, r.y + 13, `bold 11px ${SANS}`, '#f2e8cf', 'center');
       }
     }
@@ -453,7 +546,9 @@ function drawTools(ctx, state) {
 function drawSeeds(ctx, state) {
   const p = LAYOUT.panel;
   const s = LAYOUT.seeds;
+  const sigId = signatureCropFor(state.termIndex);
   text(ctx, '种子 · 点一下选中，再点买一包', p.x, s.y - 8, `bold 13px ${SANS}`, INK);
+  if (sigId) text(ctx, `节气之菜：${CROPS[sigId].name} 售价×2`, p.x + p.w, s.y - 8, `bold 13px ${SANS}`, '#a87a10', 'right');
   const cw = p.w / 3, ch = s.h / 3;
   for (let i = 0; i < CROP_ORDER.length; i++) {
     const id = CROP_ORDER[i];
@@ -462,14 +557,16 @@ function drawSeeds(ctx, state) {
     const x = p.x + col * cw, y = s.y + row * ch;
     const sel = state.selectedSeed === id && state.tool === 'seed';
     const inSeason = isInSeason(id, state.termIndex);
-    ctx.fillStyle = sel ? 'rgba(179,64,46,0.14)' : 'rgba(43,38,32,0.05)';
+    const sigRow = isSignatureCrop(id, state.termIndex);
+    ctx.fillStyle = sigRow ? 'rgba(216,168,58,0.30)' : (sel ? 'rgba(179,64,46,0.14)' : 'rgba(43,38,32,0.05)');
     rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7);
     ctx.fill();
+    if (sigRow) { ctx.strokeStyle = '#d8a83a'; ctx.lineWidth = 2; rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7); ctx.stroke(); }
     if (sel) { ctx.strokeStyle = SEAL; ctx.lineWidth = 2; rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7); ctx.stroke(); }
     drawPlant(ctx, id, 4, x + 22, y + ch - 8, 46, 0);
     text(ctx, crop.name + (inSeason ? ' ★' : ''), x + 40, y + 16, `bold 13px ${SANS}`, inSeason ? SEAL : INK);
     text(ctx, `${crop.seed} 文 · 有 ${state.seeds[id] || 0} 包`, x + 40, y + 32, `11px ${SANS}`, 'rgba(43,38,32,0.7)');
-    text(ctx, inSeason ? '宜种 · 快 1 天' : (crop.sell > 0 ? `${crop.days} 天熟 · ${crop.sell} 文` : '伴种驱蚜 · 不卖'), x + 40, y + 45, `10px ${SANS}`, 'rgba(43,38,32,0.55)');
+    text(ctx, sigRow ? '节气之菜 · 售价×2' : (inSeason ? '宜种 · 快 1 天' : (crop.sell > 0 ? `${crop.days} 天熟 · ${crop.sell} 文` : '伴种驱蚜 · 不卖')), x + 40, y + 43, `10px ${SANS}`, sigRow ? SEAL : 'rgba(43,38,32,0.55)');
   }
 }
 
@@ -613,8 +710,16 @@ function drawWinBanner(ctx, state) {
   ctx.fillStyle = PAPER;
   rr(ctx, 390, 230, 500, 220, 12);
   ctx.fill();
+  // 金边双框 + 星光：修缮完成是个庆典，不是一张白纸
+  ctx.strokeStyle = '#d8a83a'; ctx.lineWidth = 6;
+  rr(ctx, 384, 224, 512, 232, 14); ctx.stroke();
   ctx.strokeStyle = SEAL; ctx.lineWidth = 3;
   rr(ctx, 390, 230, 500, 220, 12); ctx.stroke();
+  ctx.fillStyle = '#f0c040';
+  const sp = [[410, 250], [870, 245], [420, 430], [860, 425], [640, 240]];
+  for (const [sx, sy] of sp) {
+    ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+  }
   text(ctx, '庭院修缮完成', 640, 290, `bold 30px ${SERIF}`, SEAL, 'center');
   text(ctx, `交了 ${state.ordersDone} 单，攒了 ${state.coins} 文`, 640, 335, `16px ${SANS}`, INK, 'center');
   text(ctx, `种了 ${state.stats.planted} 株，收了 ${state.stats.harvested} 斤菜`, 640, 365, `15px ${SANS}`, 'rgba(43,38,32,0.7)', 'center');

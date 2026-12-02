@@ -9,7 +9,7 @@ import {
   beehiveNearby, scarecrowNearby, applyTool, swatPest, placeStructure,
 } from './game/src/state.js';
 import { CROPS } from './game/src/config.js';
-import { termAt, isInSeason, growthDaysFor, sellPriceFor } from './game/src/terms.js';
+import { termAt, isInSeason, growthDaysFor, sellPriceFor, signatureCropFor, isSignatureCrop } from './game/src/terms.js';
 
 let pass = 0;
 let fail = 0;
@@ -39,7 +39,7 @@ console.log('== 2. 翻土 / 播种 / 浇水 / 生长 / 收获 ==');
   check('种下小白菜', p.crop === 'bokchoy' && p.growth === 0);
   check('立春种白菜是宜种', isInSeason('bokchoy', 0));
   check('宜种生长 1 天（原 2 天）', growthDaysFor('bokchoy', 0) === 1);
-  check('宜种售价 12（原 8 的 1.5 倍）', sellPriceFor('bokchoy', 0) === 12);
+  check('宜种售价 12（原 8 的 1.5 倍）', sellPriceFor('bokchoy', 0) === 16, `got ${sellPriceFor('bokchoy', 0)}`); // 立春的节气之菜是小白菜，售价翻倍
   waterPlot(s, plotIndex(0, 0));
   check('浇水后水汽 2', s.plots[plotIndex(0, 0)].moisture === 2);
   endDay(s, makeRng(11));
@@ -50,7 +50,7 @@ console.log('== 2. 翻土 / 播种 / 浇水 / 生长 / 收获 ==');
   check('收了 1 斤进筐', (s.harvest.bokchoy || 0) === 1);
   check('收后地块保留翻土', s.plots[plotIndex(0, 0)].tilled && !s.plots[plotIndex(0, 0)].crop);
   sellHarvest(s, 'bokchoy');
-  check('卖菜得钱（宜种价 12）', s.coins === 60 + 12, `got ${s.coins}`);
+  check('卖菜得钱（节气之菜价 16）', s.coins === 60 + 16, `got ${s.coins}`);
 }
 
 console.log('== 3. 不浇水不长；水汽跨天保留 ==');
@@ -225,6 +225,18 @@ console.log('== 11. 阶段函数 ==');
   check('半程是 2 阶段', growthStage(s, p) === 2);
   p.growth = 6;
   check('长满是 4 阶段', growthStage(s, p) === 4);
+}
+
+console.log('== 12. 节气之菜：每节气一个，售价翻倍 ==');
+{
+  check('立春节气之菜是小白菜', signatureCropFor(0) === 'bokchoy');
+  check('夏至节气之菜是番茄', signatureCropFor(9) === 'tomato');
+  check('谷雨节气之菜是玉米', signatureCropFor(5) === 'corn');
+  check('秋分节气之菜是萝卜', signatureCropFor(15) === 'radish');
+  check('节气之菜售价翻倍：番茄 26→52', sellPriceFor('tomato', 9) === 52);
+  check('非节气之菜宜种仍 +50%：黄瓜 18→27', sellPriceFor('cucumber', 9) === 27);
+  check('反季节气之菜不加成：番茄立春 26', sellPriceFor('tomato', 0) === 26);
+  check('isSignatureCrop 判对', isSignatureCrop('tomato', 9) === true && isSignatureCrop('cucumber', 9) === false);
 }
 
 console.log(`\nprobe: ${pass} 通过，${fail} 失败`);

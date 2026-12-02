@@ -23,14 +23,35 @@ export function isInSeason(cropId, termIndex) {
   return crop.terms.includes(termAt(termIndex).name);
 }
 
+/** 本节气的“节气之菜”：宜种且能卖的作物里售价最高的那个。
+ * 每节气只有一个，画面上金圈标出、售价翻倍，是整局的种菜方向。 */
+export function signatureCropFor(termIndex) {
+  const name = termAt(termIndex).name;
+  let best = null;
+  for (const id of Object.keys(CROPS)) {
+    const crop = CROPS[id];
+    if (crop.sell <= 0) continue;
+    if (!crop.terms.includes(name)) continue;
+    if (!best || crop.sell > CROPS[best].sell) best = id;
+  }
+  return best;
+}
+
+/** 某作物是不是当前节气的节气之菜。 */
+export function isSignatureCrop(cropId, termIndex) {
+  return signatureCropFor(termIndex) === cropId;
+}
+
 /** 宜种时的生长天数（快 1 天，最少 1 天）与售价（+50%）。 */
 export function growthDaysFor(cropId, termIndex) {
   const crop = CROPS[cropId];
   return Math.max(1, crop.days - (isInSeason(cropId, termIndex) ? 1 : 0));
 }
 
+/** 节气之菜售价翻倍；其余宜种作物 +50%。 */
 export function sellPriceFor(cropId, termIndex) {
   const crop = CROPS[cropId];
+  if (isSignatureCrop(cropId, termIndex)) return crop.sell * 2;
   return isInSeason(cropId, termIndex) ? Math.round(crop.sell * 1.5) : crop.sell;
 }
 
