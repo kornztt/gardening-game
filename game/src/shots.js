@@ -60,6 +60,12 @@ function shotStart(state) {
   plantAt(state, 6, 3, 'marigold', 2);
   tillAt(state, 7, 3, 0);
   for (let c = 0; c < 8; c++) tillAt(state, c, 4, c % 2);
+  // v4：开局那张底下两行别留大片空棕土——补几株刚播的嫩芽，仍是第 1 天的样子
+  plantAt(state, 0, 4, 'bokchoy', 1);
+  plantAt(state, 2, 4, 'radish', 1);
+  plantAt(state, 4, 4, 'bean', 0);
+  plantAt(state, 6, 4, 'cucumber', 1);
+  plantAt(state, 7, 4, 'marigold', 1);
   state.plots[plotIndex(5, 0)].aphids = true;
   state.message = '立春到了，先翻土，再播种，浇上水。';
   return state;
@@ -67,8 +73,12 @@ function shotStart(state) {
 
 /** 进行中：立冬，霜冻将至，蚜虫、蜜蜂、稻草人都在画面里。
  * v3：四张截图各一季——立春（春）、夏至（夏）、秋分（秋）、立冬（冬），
- * 冬天的雪景第一次出现在联系表里；节气之菜是萝卜（立冬宜种、售价最高）。 */
+ * 冬天的雪景第一次出现在联系表里；节气之菜是萝卜（立冬宜种、售价最高）。
+ * v4：特写镜头——焦点 (340,175)、1.9 倍，成熟萝卜的白根和绿顶占满画面。
+ * 焦点 x 取 340 而不是 300：(0,0) 那株成熟萝卜的“可收”正好压在左缘会被
+ * 裁成半截字，右移 40 后它整个出框，左缘只剩一小条土。 */
 function shotPlay(state) {
+  state.camera = { x: 340, y: 175, zoom: 1.9 };
   state.termIndex = 18; // 立冬
   state.dayInTerm = 2;
   state.dayTotal = 56;
@@ -117,7 +127,9 @@ function shotPlay(state) {
   plantAt(state, 2, 4, 'bokchoy', 0);
   plantAt(state, 4, 4, 'radish', 1);
   plantAt(state, 7, 4, 'marigold', 2);
-  state.plots[plotIndex(0, 0)].aphids = true;
+  // v4：蚜虫从 (0,0) 移到 (2,0)——特写窗口左缘在逻辑 x≈74，(0,0) 的
+  // “蚜虫！点它”红字会被裁成半截碎字；(2,0) 在画面正中
+  state.plots[plotIndex(2, 0)].aphids = true;
   state.crows = [{ plot: plotIndex(6, 0) }];
   state.harvest = { radish: 3, bokchoy: 2, pumpkin: 1 };
   state.orders = [
@@ -128,8 +140,11 @@ function shotPlay(state) {
   return state;
 }
 
-/** 丰收：夏至，满园成熟菜，筐是满的，订单可交。 */
+/** 丰收：夏至，满园成熟菜，筐是满的，订单可交。
+ * v4：特写镜头——焦点 (380,180)、1.9 倍，左 2/3 不再是 40 格棕板，
+ * 而是几株占满画面的大番茄、南瓜、玉米。 */
 function shotHarvest(state) {
+  state.camera = { x: 380, y: 180, zoom: 1.9 };
   state.termIndex = 9; // 夏至
   state.dayInTerm = 2;
   state.dayTotal = 29;

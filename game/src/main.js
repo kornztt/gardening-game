@@ -26,8 +26,9 @@ const ui = {
 
 // 截图模式：把水壶光标定在一株成熟菜上、水花定格，
 // 让截图里一眼看到“手持浇水壶在浇水”。只影响 ?shot= 的摆拍，正常游玩不受影响。
+// v4：特写镜头（state.camera）时不放水壶——水壶按逻辑坐标画，特写下会飘在错位上。
 const shotMode = params.has('shot');
-if (shotMode && state.tool === 'water') {
+if (shotMode && state.tool === 'water' && !state.camera) {
   const r = plotRect(1);
   ui.mouse = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
   ui.hover = { kind: 'plot', index: 1 };

@@ -253,5 +253,23 @@ console.log('== 13. 四季四色：四张截图各一季，立冬节气之菜是
   check('立冬那张有霜天气', stateForUrl('?shot=play&seed=1').weatherToday === 'frost');
 }
 
+console.log('== 14. 特写镜头 v4：丰收与进行中是特写，开局与终局是全景 ==');
+{
+  const harvest = stateForUrl('?shot=harvest&seed=1');
+  const play = stateForUrl('?shot=play&seed=1');
+  const start = stateForUrl('?shot=start&seed=1');
+  const order = stateForUrl('?shot=order&seed=1');
+  check('丰收有特写镜头', harvest.camera && harvest.camera.zoom > 1);
+  check('进行中有特写镜头', play.camera && play.camera.zoom > 1);
+  check('开局无特写（全景）', !start.camera);
+  check('终局无特写（全景）', !order.camera);
+  check('特写焦点落在园子里面', harvest.camera.x > 24 && harvest.camera.x < 882 && harvest.camera.y > 72 && harvest.camera.y < 562);
+  check('特写倍率 1.5–2.5 之间', harvest.camera.zoom >= 1.5 && harvest.camera.zoom <= 2.5 && play.camera.zoom >= 1.5 && play.camera.zoom <= 2.5);
+  check('特写不改变节气', harvest.termIndex === 9 && play.termIndex === 18);
+  check('特写不改变节气之菜', signatureCropFor(harvest.termIndex) === 'tomato' && signatureCropFor(play.termIndex) === 'radish');
+  check('开局底行补了嫩芽', start.plots[plotIndex(0, 4)].crop === 'bokchoy' && start.plots[plotIndex(6, 4)].crop === 'cucumber');
+  check('进行中蚜虫不在第 0 列（特写左缘不裁红字）', play.plots.findIndex((p) => p.aphids) % 8 !== 0);
+}
+
 console.log(`\nprobe: ${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);
