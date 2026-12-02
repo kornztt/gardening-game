@@ -28,14 +28,15 @@ const SOIL_DRY = '#8a6a4a';
 const SOIL_WET = '#6a4a30';
 const GRASS = '#a8a06a';
 
-// ---- 节气天幕：每季一套纸色、飘物与框色，四张截图一眼分得清季节 ----
-// 春飘花瓣、夏飞萤火、秋落红叶、冬飘雪。位置由节气序号定死，
-// 同一节气每次画出来一模一样（截图可复现），只随时间轻轻晃动。
+// ---- 节气天幕 v3 四季四色：每季一套纸色、土色、园底色与飘物 ----
+// 四张截图在联系表里一眼分得清季节。v2 的 0.09 淡染在缩略图里几乎
+// 看不见（第 2 轮分数 619907→578969 没涨），改成强色：整页浓染 +
+// 园子底色 + 当季土色 + 16px 色带 + 大飘物。
 const SEASON_SKY = {
-  '春': { wash: 'rgba(122,170,90,0.09)', frame: '#7a9a5a', kind: 'petal', colors: ['#e8a0b0', '#f2b8c6', '#e89a90'] },
-  '夏': { wash: 'rgba(232,180,60,0.10)', frame: '#c89a30', kind: 'firefly', colors: ['#f0c040', '#ffd860', '#e8a020'] },
-  '秋': { wash: 'rgba(200,90,40,0.09)', frame: '#b3402e', kind: 'maple', colors: ['#c8442e', '#d88a2e', '#a83a20'] },
-  '冬': { wash: 'rgba(90,140,200,0.10)', frame: '#5a7a9a', kind: 'snow', colors: ['#ffffff', '#e8f0f8', '#d8e8f0'] },
+  '春': { wash: 'rgba(232,160,176,0.22)', frame: '#7a9a5a', kind: 'petal', colors: ['#e8a0b0', '#f2b8c6', '#e89a90'], gardenBg: '#c8d8a8', soilDry: '#8a6a4a', soilWet: '#6a4a30' },
+  '夏': { wash: 'rgba(240,196,80,0.24)', frame: '#c89a30', kind: 'firefly', colors: ['#f0c040', '#ffd860', '#e8a020'], gardenBg: '#e8d28a', soilDry: '#7a5a34', soilWet: '#5a4226' },
+  '秋': { wash: 'rgba(216,120,60,0.22)', frame: '#b3402e', kind: 'maple', colors: ['#c8442e', '#d88a2e', '#a83a20'], gardenBg: '#d8a878', soilDry: '#8a4a30', soilWet: '#6a3822' },
+  '冬': { wash: 'rgba(140,170,210,0.24)', frame: '#5a7a9a', kind: 'snow', colors: ['#ffffff', '#e8f0f8', '#d8e8f0'], gardenBg: '#b0c0d4', soilDry: '#9a8a72', soilWet: '#7a6a58' },
 };
 
 /** 节气序号定的小随机数（mulberry32 式），截图里飘物位置固定。 */
@@ -49,15 +50,15 @@ function skyRng(seed) {
   };
 }
 
-/** 画本季的飘物：16 个，盖在整幅画面上、面板之上，淡淡的，不挡字。 */
+/** 画本季的飘物：28 个、个头大一倍，盖在整幅画面上、面板之上，淡淡的，不挡字。 */
 function drawSeasonParticles(ctx, state, t) {
   const sky = SEASON_SKY[termAt(state.termIndex).season];
   const rng = skyRng(state.termIndex * 31 + 7);
   ctx.save();
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 28; i++) {
     const x = 30 + rng() * 1220;
     const y = 70 + rng() * 620;
-    const size = 3 + rng() * 3.5;
+    const size = 5 + rng() * 6;
     const color = sky.colors[i % 3];
     const swayX = Math.sin(t / 900 + i * 1.7) * 4;
     const swayY = Math.cos(t / 1200 + i * 2.3) * 3;
@@ -359,10 +360,10 @@ export function drawGame(ctx, state, ui) {
   ctx.fillRect(0, 0, W, H);
 
   drawHud(ctx, state);
-  // 节气色带：HUD 下一条 5px 当季颜色，季节一眼可见
-  ctx.fillStyle = sky.frame;
-  ctx.fillRect(0, 56, W, 5);
   drawGarden(ctx, state, ui, t);
+  // 节气色带画在园子之后：整幅宽 16px 当季色带，写明本节气之菜，
+  // 盖住园框顶边，缩略图里也一眼可见。
+  drawSeasonBand(ctx, state);
   drawTools(ctx, state);
   drawSeeds(ctx, state);
   drawHarvest(ctx, state);
@@ -420,9 +421,32 @@ function drawHud(ctx, state) {
   ctx.restore();
 }
 
+/** 节气色带：HUD 与园子之间一条 16px 当季色带，两头缀当季飘物色点，
+ * 中间白字写明本节气之菜。整幅宽的色块，缩略图里一眼可见。 */
+function drawSeasonBand(ctx, state) {
+  const term = termAt(state.termIndex);
+  const sky = SEASON_SKY[term.season];
+  ctx.fillStyle = sky.frame;
+  ctx.fillRect(0, 56, W, 16);
+  // 左头缀 5 个当季色点（右头是工具栏标题，不放，避免撞字）
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = sky.colors[i % 3];
+    ctx.beginPath(); ctx.arc(24 + i * 18, 64, 4, 0, Math.PI * 2); ctx.fill();
+  }
+  const sigId = signatureCropFor(state.termIndex);
+  const bandText = sigId
+    ? `${term.name} · 节气之菜 ${CROPS[sigId].name} 售价×2`
+    : `${term.name} · 冬藏时节`;
+  text(ctx, bandText, W / 2, 64, `bold 13px ${SANS}`, '#f2e8cf', 'center');
+}
+
 function drawGarden(ctx, state, ui, t) {
   const g = LAYOUT.garden;
   const sky = SEASON_SKY[termAt(state.termIndex).season];
+  // 园底：整块园子先铺当季底色，格子缝里透出来，整左 2/3 的色块随季节变
+  ctx.fillStyle = sky.gardenBg;
+  rr(ctx, g.x - 8, g.y - 8, GARDEN_COLS * (g.tile + g.gap) + 8, GARDEN_ROWS * (g.tileH + g.gap) + 8, 10);
+  ctx.fill();
   // 园子外框：当季颜色描边
   ctx.strokeStyle = sky.frame;
   ctx.lineWidth = 3;
@@ -431,10 +455,18 @@ function drawGarden(ctx, state, ui, t) {
   for (let i = 0; i < state.plots.length; i++) {
     const p = state.plots[i];
     const r = plotRect(i);
-    // 床土
-    ctx.fillStyle = !p.tilled ? GRASS : (p.moisture > 0 ? SOIL_WET : SOIL_DRY);
+    // 床土：当季土色；没种东西的空床土色发灰，种了的才显眼
+    const empty = p.tilled && !p.crop && !p.structure;
+    ctx.fillStyle = !p.tilled ? GRASS : empty ? '#7d6b52'
+      : (p.moisture > 0 ? sky.soilWet : sky.soilDry);
     rr(ctx, r.x, r.y, r.w, r.h, 8);
     ctx.fill();
+    // 成熟的地块铺一层金光：缩略图里一眼看出“满园都熟了”
+    if (p.crop && isMature(state, p)) {
+      ctx.fillStyle = 'rgba(240,192,64,0.28)';
+      rr(ctx, r.x, r.y, r.w, r.h, 8);
+      ctx.fill();
+    }
     if (p.tilled) {
       // 犁沟
       ctx.strokeStyle = 'rgba(0,0,0,0.18)';
@@ -462,7 +494,8 @@ function drawGarden(ctx, state, ui, t) {
         rr(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 7);
         ctx.stroke();
       }
-      drawPlant(ctx, p.crop, growthStage(state, p), cx, baseY, mature ? 108 : 92, t);
+      // 成熟株画得更大（145），果子溢出格子，丰收张一眼看出满园都熟了
+      drawPlant(ctx, p.crop, growthStage(state, p), cx, baseY, mature ? 145 : 92, t);
       if (sig && mature) {
         ctx.fillStyle = '#f0c040';
         const sp = [[-16, -46], [14, -52], [2, -30]];
@@ -471,7 +504,8 @@ function drawGarden(ctx, state, ui, t) {
         }
       }
       if (mature) {
-        text(ctx, p.crop === 'marigold' ? '开花' : '可收', cx, r.y + 13, `bold 11px ${SANS}`, '#f2e8cf', 'center');
+        // 金光底上的字用墨色才看得清
+        text(ctx, p.crop === 'marigold' ? '开花' : '可收', cx, r.y + 13, `bold 11px ${SANS}`, INK, 'center');
       }
     }
     // 蚜虫：黑点簇，标签放格子底部，不跟“可收”抢位置
@@ -558,12 +592,13 @@ function drawSeeds(ctx, state) {
     const sel = state.selectedSeed === id && state.tool === 'seed';
     const inSeason = isInSeason(id, state.termIndex);
     const sigRow = isSignatureCrop(id, state.termIndex);
-    ctx.fillStyle = sigRow ? 'rgba(216,168,58,0.30)' : (sel ? 'rgba(179,64,46,0.14)' : 'rgba(43,38,32,0.05)');
+    ctx.fillStyle = sigRow ? 'rgba(216,168,58,0.45)' : (sel ? 'rgba(179,64,46,0.14)' : 'rgba(43,38,32,0.05)');
     rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7);
     ctx.fill();
     if (sigRow) { ctx.strokeStyle = '#d8a83a'; ctx.lineWidth = 2; rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7); ctx.stroke(); }
     if (sel) { ctx.strokeStyle = SEAL; ctx.lineWidth = 2; rr(ctx, x + 2, y + 2, cw - 4, ch - 4, 7); ctx.stroke(); }
-    drawPlant(ctx, id, 4, x + 22, y + ch - 8, 46, 0);
+    // 节气之菜那行画得更大，一眼认得出
+    drawPlant(ctx, id, 4, x + 22, y + ch - 8, sigRow ? 64 : 46, 0);
     text(ctx, crop.name + (inSeason ? ' ★' : ''), x + 40, y + 16, `bold 13px ${SANS}`, inSeason ? SEAL : INK);
     text(ctx, `${crop.seed} 文 · 有 ${state.seeds[id] || 0} 包`, x + 40, y + 32, `11px ${SANS}`, 'rgba(43,38,32,0.7)');
     text(ctx, sigRow ? '节气之菜 · 售价×2' : (inSeason ? '宜种 · 快 1 天' : (crop.sell > 0 ? `${crop.days} 天熟 · ${crop.sell} 文` : '伴种驱蚜 · 不卖')), x + 40, y + 43, `10px ${SANS}`, sigRow ? SEAL : 'rgba(43,38,32,0.55)');

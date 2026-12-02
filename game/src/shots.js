@@ -65,64 +65,66 @@ function shotStart(state) {
   return state;
 }
 
-/** 进行中：谷雨，雨天将至，蚜虫、蜜蜂、稻草人都在画面里。 */
+/** 进行中：立冬，霜冻将至，蚜虫、蜜蜂、稻草人都在画面里。
+ * v3：四张截图各一季——立春（春）、夏至（夏）、秋分（秋）、立冬（冬），
+ * 冬天的雪景第一次出现在联系表里；节气之菜是萝卜（立冬宜种、售价最高）。 */
 function shotPlay(state) {
-  state.termIndex = 5; // 谷雨
+  state.termIndex = 18; // 立冬
   state.dayInTerm = 2;
-  state.dayTotal = 17;
+  state.dayTotal = 56;
   state.coins = 128;
-  state.weatherToday = 'cloudy';
-  state.weatherTomorrow = 'rain';
+  state.weatherToday = 'frost';
+  state.weatherTomorrow = 'sunny';
   state.tool = 'water';
-  state.selectedSeed = 'tomato';
-  plantAt(state, 0, 0, 'tomato', 4);
-  plantAt(state, 1, 0, 'tomato', 3);
-  plantAt(state, 2, 0, 'tomato', 2);
-  plantAt(state, 3, 0, 'cucumber', 4);
-  plantAt(state, 4, 0, 'cucumber', 1);
-  plantAt(state, 5, 0, 'corn', 3);
-  plantAt(state, 6, 0, 'corn', 4);
+  state.selectedSeed = 'radish';
+  plantAt(state, 0, 0, 'radish', 4);
+  plantAt(state, 1, 0, 'radish', 3);
+  plantAt(state, 2, 0, 'radish', 2);
+  plantAt(state, 3, 0, 'bokchoy', 4);
+  plantAt(state, 4, 0, 'bokchoy', 1);
+  plantAt(state, 5, 0, 'pumpkin', 3);
+  plantAt(state, 6, 0, 'pumpkin', 4);
   plantAt(state, 7, 0, 'marigold', 4);
-  plantAt(state, 0, 1, 'bean', 4);
-  plantAt(state, 1, 1, 'bean', 2);
-  plantAt(state, 2, 1, 'bokchoy', 4);
-  plantAt(state, 3, 1, 'bokchoy', 1);
-  plantAt(state, 4, 1, 'eggplant', 3);
-  plantAt(state, 5, 1, 'eggplant', 4);
-  plantAt(state, 6, 1, 'pumpkin', 2);
-  plantAt(state, 7, 1, 'pumpkin', 1);
+  plantAt(state, 0, 1, 'bokchoy', 4);
+  plantAt(state, 1, 1, 'bokchoy', 2);
+  plantAt(state, 2, 1, 'radish', 4);
+  plantAt(state, 3, 1, 'radish', 1);
+  plantAt(state, 4, 1, 'pumpkin', 3);
+  plantAt(state, 5, 1, 'pumpkin', 4);
+  plantAt(state, 6, 1, 'corn', 2);
+  plantAt(state, 7, 1, 'corn', 1);
   tillAt(state, 0, 2, 2);
   tillAt(state, 1, 2, 2);
   tillAt(state, 2, 2, 1);
-  plantAt(state, 3, 2, 'tomato', 2);
-  plantAt(state, 4, 2, 'cucumber', 3);
-  plantAt(state, 5, 2, 'corn', 1);
-  plantAt(state, 6, 2, 'pumpkin', 3);
-  plantAt(state, 7, 2, 'eggplant', 2);
+  plantAt(state, 3, 2, 'radish', 2);
+  plantAt(state, 4, 2, 'bokchoy', 3);
+  plantAt(state, 5, 2, 'pumpkin', 1);
+  plantAt(state, 6, 2, 'corn', 3);
+  plantAt(state, 7, 2, 'marigold', 2);
   // 蜂箱 + 稻草人
   tillAt(state, 0, 3, 0);
   state.plots[plotIndex(0, 3)].structure = 'beehive';
   tillAt(state, 7, 3, 0);
   state.plots[plotIndex(7, 3)].structure = 'scarecrow';
   plantAt(state, 1, 3, 'marigold', 4);
-  plantAt(state, 2, 3, 'tomato', 4);
-  plantAt(state, 3, 3, 'cucumber', 2);
-  plantAt(state, 4, 3, 'bean', 1);
-  plantAt(state, 5, 3, 'bokchoy', 2);
+  plantAt(state, 2, 3, 'radish', 4);
+  plantAt(state, 3, 3, 'bokchoy', 2);
+  plantAt(state, 4, 3, 'pumpkin', 1);
+  plantAt(state, 5, 3, 'corn', 2);
   plantAt(state, 6, 3, 'marigold', 1);
   for (let c = 0; c < 8; c++) tillAt(state, c, 4, c % 2);
   plantAt(state, 0, 4, 'radish', 1);
-  plantAt(state, 2, 4, 'bean', 0);
-  plantAt(state, 4, 4, 'tomato', 1);
+  plantAt(state, 2, 4, 'bokchoy', 0);
+  plantAt(state, 4, 4, 'radish', 1);
   plantAt(state, 7, 4, 'marigold', 2);
   state.plots[plotIndex(0, 0)].aphids = true;
   state.crows = [{ plot: plotIndex(6, 0) }];
-  state.harvest = { bokchoy: 3, bean: 2, cucumber: 1 };
+  state.harvest = { radish: 3, bokchoy: 2, pumpkin: 1 };
   state.orders = [
-    { id: 11, cropId: 'tomato', count: 4, reward: 72, termName: '小满', done: false },
-    { id: 12, cropId: 'cucumber', count: 3, reward: 55, termName: '芒种', done: false },
+    { id: 11, cropId: 'radish', count: 4, reward: 72, termName: '小雪', done: false },
+    { id: 12, cropId: 'bokchoy', count: 3, reward: 55, termName: '大雪', done: false },
   ];
-  state.message = '谷雨了，明日有雨，今天不用多浇；蚜虫爬上番茄了，点掉它。';
+  state.message = '立冬了，霜冻伤苗：萝卜耐寒多收点，幼苗别忘护。';
   return state;
 }
 

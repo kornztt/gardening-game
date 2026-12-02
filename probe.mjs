@@ -10,6 +10,7 @@ import {
 } from './game/src/state.js';
 import { CROPS } from './game/src/config.js';
 import { termAt, isInSeason, growthDaysFor, sellPriceFor, signatureCropFor, isSignatureCrop } from './game/src/terms.js';
+import { stateForUrl } from './game/src/shots.js';
 
 let pass = 0;
 let fail = 0;
@@ -237,6 +238,19 @@ console.log('== 12. 节气之菜：每节气一个，售价翻倍 ==');
   check('非节气之菜宜种仍 +50%：黄瓜 18→27', sellPriceFor('cucumber', 9) === 27);
   check('反季节气之菜不加成：番茄立春 26', sellPriceFor('tomato', 0) === 26);
   check('isSignatureCrop 判对', isSignatureCrop('tomato', 9) === true && isSignatureCrop('cucumber', 9) === false);
+}
+
+console.log('== 13. 四季四色：四张截图各一季，立冬节气之菜是萝卜 ==');
+{
+  check('开始是立春', stateForUrl('?shot=start&seed=1').termIndex === 0);
+  check('丰收是夏至', stateForUrl('?shot=harvest&seed=1').termIndex === 9);
+  check('进行中是立冬', stateForUrl('?shot=play&seed=1').termIndex === 18);
+  check('终局是秋分', stateForUrl('?shot=order&seed=1').termIndex === 15);
+  check('四季各不相同', new Set([0, 9, 18, 15].map((i) => termAt(i).season)).size === 4);
+  check('立冬季气之菜是萝卜', signatureCropFor(18) === 'radish');
+  check('立冬萝卜售价翻倍 12→24', sellPriceFor('radish', 18) === 24);
+  check('小雪也是冬天', termAt(19).season === '冬');
+  check('立冬那张有霜天气', stateForUrl('?shot=play&seed=1').weatherToday === 'frost');
 }
 
 console.log(`\nprobe: ${pass} 通过，${fail} 失败`);
